@@ -3,31 +3,170 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import {
+  signInWithEmailAndPassword,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  GoogleAuthProvider,
+  OAuthProvider,
+  signInWithPopup,
+} from 'firebase/auth';
+import {
+  collection,
+  query,
+  where,
+  getDocs,
+  doc,
+  getDoc,
+  setDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { auth, db } from '@/lib/firebaseConfig';
 
 export default function LoginPage() {
+  const router = useRouter();
+
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<'employee' | 'admin'>('employee');
   const [corporateId, setCorporateId] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-const router = useRouter();
+  // Inicio de sesión tradicional (Correo o Número de Colaborador)
+  const handleAuthSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    setErrorMsg('');
 
-const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-  e.preventDefault();
-  setIsSubmitting(true);
+    try {
+      let emailToLogin = corporateId.trim().toLowerCase();
 
-  setTimeout(() => {
-    setIsSubmitting(false);
-    setSubmitSuccess(true);
+      // Si ingresó su ID de empleado (ej. EMP-8492) en lugar de correo, lo buscamos en Firestore
+      if (!emailToLogin.includes('@')) {
+        const q = query(
+          collection(db, 'usuarios'),
+          where('numero_colaborador', '==', corporateId.trim().toUpperCase())
+        );
+        const querySnapshot = await getDocs(q);
 
-    setTimeout(() => {
-      router.push('/');
-    }, 1000);
-  }, 1200);
-};
+        if (querySnapshot.empty) {
+          setIsSubmitting(false);
+          setErrorMsg('No se encontró ningún colaborador con ese ID.');
+          return;
+        }
+
+        emailToLogin = querySnapshot.docs[0].data().email;
+      }
+
+      // Persistencia de sesión según el checkbox
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+
+      // Autenticar en Firebase
+      await signInWithEmailAndPassword(auth, emailToLogin, password);
+
+      setIsSubmitting(false);
+      setSubmitSuccess(true);
+
+      setTimeout(() => {
+        router.push('/dashboard');
+      }, 1000);
+    } catch (error: any) {
+      setIsSubmitting(false);
+      switch (error?.code) {
+        case 'auth/invalid-credential':
+        case 'auth/user-not-found':
+        case 'auth/wrong-password':
+          setErrorMsg('Credenciales incorrectas. Verifica tu correo/ID y contraseña.');
+          break;
+        case 'auth/too-many-requests':
+          setErrorMsg('Demasiados intentos fallidos. Intenta de nuevo más tarde.');
+          break;
+        default:
+          setErrorMsg('Error al iniciar sesión. Verifica tu conexión.');
+      }
+    }
+  };
+
+  // Inicio de sesión federado con Google Workspace
+  const handleGoogleLogin = async () => {
+    setErrorMsg('');
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({
+        prompt: 'select_account',
+      });
+
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+
+      // Crear ficha operativa en Firestore si es su primer inicio de sesión
+      const userRef = doc(db, 'usuarios', user.uid);
+      const userSnap = await getDoc(userRef);
+
+      if (!userSnap.exists()) {
+        await setDoc(userRef, {
+          uid: user.uid,
+          nombre_completo: user.displayName || 'Colaborador Google',
+          numero_colaborador: `EMP-${Math.floor(1000 + Math.random() * 9000)}`,
+          email: user.email?.toLowerCase() || '',
+          id_sucursal: 'SUC-CDMX',
+          rol: 'COLABORADOR',
+          activo: true,
+          fecha_registro: serverTimestamp(),
+        });
+      }
+
+      router.push('/dashboard');
+    } catch (error: any) {
+      if (error?.code !== 'auth/popup-closed-by-user') {
+        setErrorMsg('No se pudo completar el acceso con Google Workspace.');
+      }
+    }
+  };
+
+  // Inicio de sesión federado con Microsoft Azure (Entra ID)
+  const handleMicrosoftLogin = async () => {
+    setErrorMsg('');
+    try {
+      const provider = new OAuthProvider('microsoft.com');
+      provider.setCustomParameters({
+        prompt: 'select_account',
+      });
+
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+
+      // Crear ficha operativa en Firestore si es su primer inicio de sesión
+      const userRef = doc(db, 'usuarios', user.uid);
+      const userSnap = await getDoc(userRef);
+
+      if (!userSnap.exists()) {
+        await setDoc(userRef, {
+          uid: user.uid,
+          nombre_completo: user.displayName || 'Colaborador Microsoft',
+          numero_colaborador: `EMP-${Math.floor(1000 + Math.random() * 9000)}`,
+          email: user.email?.toLowerCase() || '',
+          id_sucursal: 'SUC-CDMX',
+          rol: 'COLABORADOR',
+          activo: true,
+          fecha_registro: serverTimestamp(),
+        });
+      }
+
+      router.push('/dashboard');
+    } catch (error: any) {
+      if (error?.code !== 'auth/popup-closed-by-user') {
+        console.error('Error SSO Microsoft:', error);
+        setErrorMsg('No se pudo completar el acceso con Microsoft Azure.');
+      }
+    }
+  };
 
   return (
     <div className="bg-[#f8f9ff] text-[#0b1c30] min-h-screen flex flex-col justify-between font-sans">
@@ -80,15 +219,21 @@ const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
             </p>
           </div>
 
+          {/* Alerta de Error */}
+          {errorMsg && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+              <span className="material-symbols-outlined text-[16px]">error</span>
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
           {/* Formulario */}
           <form className="flex flex-col gap-4" onSubmit={handleAuthSubmit}>
             {/* Campo ID/Email */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <label className="text-[#0b1c30]" htmlFor="corporate-id">
-                  {selectedRole === 'employee'
-                    ? 'Correo o ID de empleado'
-                    : 'ID de Administrador Global / Token Maestro'}
+                  Correo o ID de empleado
                 </label>
               </div>
               <div className="relative flex items-center">
@@ -98,11 +243,7 @@ const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
                 <input
                   className="w-full h-11 pl-10 pr-4 bg-[#f8f9ff]/60 focus:bg-white rounded-lg text-slate-800 text-sm outline-none transition-all border border-slate-200 focus:border-[#964900] focus:ring-1 focus:ring-[#964900]"
                   id="corporate-id"
-                  placeholder={
-                    selectedRole === 'employee'
-                      ? 'usuario@empresa.com'
-                      : 'admin@empresa.com'
-                  }
+                  placeholder="usuario@empresa.com o EMP-8492"
                   required
                   type="text"
                   value={corporateId}
@@ -161,7 +302,7 @@ const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
               </Link>
             </div>
 
-            {/* Botón Principal (Café / Ámbar Corporativo) */}
+            {/* Botón Principal */}
             <button
               className="w-full h-11 bg-[#964900] hover:bg-[#723600] text-white rounded-lg text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition-all mt-2 disabled:opacity-70"
               disabled={isSubmitting}
@@ -197,6 +338,7 @@ const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
             <button
               className="h-10 px-3 bg-[#eff4ff] hover:bg-[#e5eeff] text-slate-700 rounded-lg flex items-center justify-center gap-2 text-xs font-semibold transition-colors border border-slate-200/50"
               type="button"
+              onClick={handleMicrosoftLogin}
             >
               <svg className="w-4 h-4" viewBox="0 0 23 23">
                 <path d="M1 1h10v10H1z" fill="#f35325" />
@@ -209,6 +351,7 @@ const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
             <button
               className="h-10 px-3 bg-[#eff4ff] hover:bg-[#e5eeff] text-slate-700 rounded-lg flex items-center justify-center gap-2 text-xs font-semibold transition-colors border border-slate-200/50"
               type="button"
+              onClick={handleGoogleLogin}
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path
@@ -231,11 +374,12 @@ const handleAuthSubmit = (e: React.FormEvent<HTMLFormElement>) => {
               <span>Google Workspace</span>
             </button>
           </div>
-                    <p className="text-center text-xs text-slate-500">
+
+          <p className="text-center text-xs text-slate-500">
             ¿No tienes una cuenta aún?
             <Link
               className="ml-1 font-bold text-[#964900] hover:text-[#592900] transition-colors"
-              href="/registro"
+              href="/signup"
             >
               Registrarse
             </Link>

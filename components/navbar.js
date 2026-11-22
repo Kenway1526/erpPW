@@ -2,21 +2,86 @@
 
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebaseConfig'; // Ajusta esta ruta si tu archivo se llama firebaseConfig
 
 export default function Navbar() {
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef(null);
+  const router = useRouter();
 
-  // Cerrar el desplegable si se hace clic fuera de él
+  // Estados de menús desplegables
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const dropdownRef = useRef(null);
+  const profileRef = useRef(null);
+
+  // Estados de autenticación real con Firebase
+  const [userProfile, setUserProfile] = useState(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+
+  // Escuchar cambios de sesión en Firebase
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (currentUser) {
+        try {
+          const docRef = doc(db, 'usuarios', currentUser.uid);
+          const docSnap = await getDoc(docRef);
+
+          if (docSnap.exists()) {
+            setUserProfile(docSnap.data());
+          } else {
+            setUserProfile({
+              nombre_completo: currentUser.displayName || 'Colaborador',
+              email: currentUser.email,
+              rol: 'COLABORADOR',
+              id_sucursal: 'SUC-CDMX',
+            });
+          }
+        } catch (error) {
+          console.error('Error al obtener ficha del usuario:', error);
+        }
+      } else {
+        setUserProfile(null);
+      }
+      setLoadingAuth(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Cerrar ambos desplegables al hacer clic fuera
   useEffect(() => {
     function handleClickOutside(event) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setDropdownOpen(false);
       }
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfileMenuOpen(false);
+      }
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Función para cerrar sesión
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      setProfileMenuOpen(false);
+      router.push('/login');
+    } catch (error) {
+      console.error('Error al cerrar sesión:', error);
+    }
+  };
+
+  // Obtener iniciales del usuario (ej. "Carolina Méndez" -> "CM")
+  const getInitials = (name) => {
+    if (!name) return 'US';
+    const parts = name.trim().split(' ');
+    if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  };
 
   return (
     <header className="sticky top-0 z-50 bg-[#f8f9ff]/90 backdrop-blur-md border-b border-slate-200/80 shadow-xs">
@@ -129,17 +194,100 @@ export default function Navbar() {
 
         </nav>
 
-        {/* BOTÓN DE ACCIÓN / INICIAR SESIÓN */}
+        {/* BOTÓN DE ACCIÓN / PERFIL DE USUARIO REAL */}
         <div className="flex items-center gap-2 shrink-0">
-          <Link
-            href="/login"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-white border border-[#964900]/30 text-[#964900] hover:bg-[#ffdcc7]/20 shadow-2xs transition-all whitespace-nowrap"
-          >
-            <span className="material-symbols-outlined text-base text-[#964900]">
-              login
-            </span>
-            <span>Iniciar Sesión</span>
-          </Link>
+          {loadingAuth ? (
+            <div className="h-8 w-28 bg-slate-200/70 animate-pulse rounded-xl"></div>
+          ) : userProfile ? (
+            <div className="flex items-center gap-3">
+              {/* Acceso directo al Dashboard protegido para cualquier usuario autenticado */}
+              <Link
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#964900] text-white shadow hover:bg-[#723600] transition-all whitespace-nowrap"
+                href="/dashboard"
+              >
+                <span className="material-symbols-outlined text-sm">space_dashboard</span>
+                <span>Ir al ERP</span>
+              </Link>
+
+              {/* Cápsula de Perfil con Desplegable de Cierre de Sesión */}
+              <div className="relative" ref={profileRef}>
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+                  className="flex items-center gap-2 pl-2 border-l border-slate-200 hover:opacity-85 transition-opacity text-left"
+                >
+                  <div className="hidden md:block leading-tight text-right">
+                    <p className="text-xs font-bold text-[#0b1c30]">
+                      {userProfile.nombre_completo}
+                    </p>
+                    <p className="text-[10px] text-[#964900] font-semibold">
+                      {userProfile.rol} • {userProfile.id_sucursal}
+                    </p>
+                  </div>
+                  <div className="w-8 h-8 rounded-full bg-[#0b1c30] text-white flex items-center justify-center font-bold text-xs ring-2 ring-[#964900] shadow-xs">
+                    {getInitials(userProfile.nombre_completo)}
+                  </div>
+                </button>
+
+                {/* Menú Flotante de Perfil */}
+                {profileMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-50 flex flex-col">
+                    <div className="px-4 py-2 border-b border-slate-100">
+                      <p className="text-xs font-bold text-[#0b1c30] truncate">
+                        {userProfile.nombre_completo}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {userProfile.email}
+                      </p>
+                      {userProfile.numero_colaborador && (
+                        <span className="inline-block mt-1 px-2 py-0.5 bg-slate-100 text-slate-700 font-mono text-[10px] rounded font-semibold">
+                          ID: {userProfile.numero_colaborador}
+                        </span>
+                      )}
+                    </div>
+
+                    <Link
+                      href="/dashboard"
+                      onClick={() => setProfileMenuOpen(false)}
+                      className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#964900] flex items-center gap-2 transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-base text-slate-400">dashboard</span>
+                      Panel Principal ERP
+                    </Link>
+
+                    <Link
+                      href="/dashboard/expediente"
+                      onClick={() => setProfileMenuOpen(false)}
+                      className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-[#964900] flex items-center gap-2 transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-base text-slate-400">folder_shared</span>
+                      Mi Expediente Digital
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full text-left px-4 py-2 text-xs font-bold text-red-600 hover:bg-red-50 flex items-center gap-2 transition-colors mt-1 border-t border-slate-100"
+                    >
+                      <span className="material-symbols-outlined text-base">logout</span>
+                      Cerrar Sesión
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            // USUARIO SIN SESIÓN
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-white border border-[#964900]/30 text-[#964900] hover:bg-[#ffdcc7]/20 shadow-2xs transition-all whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-base text-[#964900]">
+                login
+              </span>
+              <span>Iniciar Sesión</span>
+            </Link>
+          )}
         </div>
 
       </div>
