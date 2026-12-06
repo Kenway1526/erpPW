@@ -14,6 +14,7 @@ interface UserProfile {
   email: string;
   id_sucursal: string;
   rol: 'ADMIN' | 'RH' | 'COLABORADOR';
+    activo?: boolean;
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -91,6 +92,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               rol: 'COLABORADOR',
             };
 
+        if (profile.activo === false) {
+          await signOut(auth);
+          window.alert('Tu cuenta está dada de baja. Contacta a Recursos Humanos.');
+          router.replace('/login');
+          return;
+        }
+        
         setUserProfile(profile);
       } catch (error) {
         console.error('Error cargando perfil en dashboard:', error);
