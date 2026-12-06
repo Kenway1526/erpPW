@@ -375,15 +375,7 @@ export default function LoginPage() {
             </button>
           </div>
 
-          <p className="text-center text-xs text-slate-500">
-            ¿No tienes una cuenta aún?
-            <Link
-              className="ml-1 font-bold text-[#964900] hover:text-[#592900] transition-colors"
-              href="/signup"
-            >
-              Registrarse
-            </Link>
-          </p>
+    
         </div>
       </main>
 

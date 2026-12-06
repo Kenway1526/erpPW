@@ -1,12 +1,20 @@
 'use client';
 
 import { useState } from 'react';
-
 import { createUserWithEmailAndPassword, signOut } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import { db, secondaryAuth } from '@/lib/firebaseConfig';
 
-const inputClass = 'h-11 px-4 border border-slate-200 rounded-lg text-sm';
+const inputClass = 'h-10 px-3 border border-slate-200 rounded-lg text-sm w-full';
+const labelClass = 'flex flex-col gap-1 text-xs font-semibold text-slate-600';
 
 const estadoInicial = {
   nombre_completo: '',
@@ -21,240 +29,224 @@ const estadoInicial = {
   password: '',
 };
 
-function generarPassword() {
-  const caracteres = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  let password = '';
-
+const generarPassword = () => {
+  const caracteres = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  let resultado = '';
   for (let i = 0; i < 10; i++) {
-    const posicion = Math.floor(Math.random() * caracteres.length);
-    password += caracteres[posicion];
+    resultado += caracteres[Math.floor(Math.random() * caracteres.length)];
   }
+  return resultado;
+};
 
-  return password;
-}
-// Traduce los códigos de error de Firebase a español
-function traducirError(codigo) {
+const traducirError = (codigo) => {
   switch (codigo) {
+    case 'numero-duplicado':
+      return 'Ese número de colaborador ya está registrado.';
     case 'auth/email-already-in-use':
-      return 'Ese correo ya está registrado. Usa otro.';
+      return 'Ese correo ya tiene una cuenta.';
     case 'auth/invalid-email':
-      return 'El formato del correo no es válido.';
+      return 'El correo no tiene un formato válido.';
     case 'auth/weak-password':
-      return 'La contraseña debe tener al menos 6 caracteres.';
-    case 'permission-denied':
-      return 'Firestore rechazó el guardado (revisar reglas de seguridad).';
+      return 'La contraseña es muy débil.';
     case 'auth/network-request-failed':
-      return 'Sin conexión a internet. Intenta de nuevo.';
+      return 'Sin conexión. Revisa tu internet.';
+    case 'permission-denied':
+      return 'No tienes permisos para dar de alta colaboradores.';
     default:
       return 'No se pudo dar de alta. Intenta de nuevo.';
   }
-}
+};
 
 export default function FormularioAlta() {
+  const [form, setForm] = useState(estadoInicial);
+  const [guardando, setGuardando] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
 
-  // 1. ESTADO: un objeto que guarda lo que se escribe en el formulario
-  const [form, setForm] = useState({
-    nombre_completo: '',
-    email: '',
-    numero_colaborador: '',
-    id_sucursal: 'SUC-CDMX',
-    departamento: '',
-    puesto: '',
-    rol: 'COLABORADOR',
-    salario_diario: '',
-    clabe: '',
-    password: '',
-
-  });
-
-   const [guardando, setGuardando] = useState(false); 
-  const [mensaje, setMensaje] = useState(null);      
-
-  // 2. CUANDO ESCRIBES: actualiza solo el campo que cambió
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
   };
 
-   const handleGenerarPassword = () => {
-    setForm({ ...form, password: generarPassword() });
-  };
-
-  // 3. CUANDO ENVÍAS: por ahora solo lo mostramos en la consola
-  // 3. CUANDO ENVÍAS: crear la cuenta y guardar la ficha
   const handleSubmit = async (e) => {
     e.preventDefault();
     setGuardando(true);
     setMensaje(null);
 
-    try {
-      // ① CREAR LA CUENTA (en la ventana de incógnito)
-      const email = form.email.trim().toLowerCase();
-      const credencial = await createUserWithEmailAndPassword(secondaryAuth, email, form.password);
-      const uid = credencial.user.uid;
+    const numero = form.numero_colaborador.trim().toUpperCase();
+    const email = form.email.trim().toLowerCase();
 
-      // ② GUARDAR LA FICHA en Firestore (sin la contraseña)
+    try {
+      const existente = await getDocs(
+        query(collection(db, 'usuarios'), where('numero_colaborador', '==', numero))
+      );
+      if (!existente.empty) {
+        throw { code: 'numero-duplicado' };
+      }
+
+      const credencial = await createUserWithEmailAndPassword(secondaryAuth, email, form.password);
       const { password, ...datos } = form;
 
-      await setDoc(doc(db, 'usuarios', uid), {
+      await setDoc(doc(db, 'usuarios', credencial.user.uid), {
         ...datos,
-        uid: uid,
-        email: email,
+        uid: credencial.user.uid,
+        email,
+        numero_colaborador: numero,
         nombre_completo: form.nombre_completo.trim(),
-        numero_colaborador: form.numero_colaborador.trim().toUpperCase(),
         departamento: form.departamento.trim(),
         puesto: form.puesto.trim(),
+        clabe: form.clabe.trim(),
         salario_diario: Number(form.salario_diario),
         activo: true,
         fecha_registro: serverTimestamp(),
       });
 
-      // ④ ÉXITO: avisar y vaciar el formulario
       setMensaje({
         tipo: 'exito',
         texto: `Alta exitosa de ${form.nombre_completo.trim()}. Contraseña inicial: ${form.password}`,
       });
       setForm(estadoInicial);
     } catch (error) {
-      // SI ALGO FALLA
-      console.error('Error al dar de alta:', error);
+      console.warn('Error al dar de alta:', error.code);
       setMensaje({ tipo: 'error', texto: traducirError(error.code) });
     } finally {
-      // ③ PASE LO QUE PASE: cerrar la ventana y reactivar el botón
       await signOut(secondaryAuth);
       setGuardando(false);
     }
   };
 
-  // 4. LO QUE SE DIBUJA
   return (
-    <form onSubmit={handleSubmit} className="bg-white rounded-2xl p-6 border border-slate-200 flex flex-col gap-4 max-w-xl">
+    <div className="bg-white rounded-2xl p-6 border border-slate-200 flex flex-col gap-4">
       <h2 className="text-lg font-bold text-slate-900">Alta de colaborador</h2>
 
-      <input
-        name="nombre_completo"
-        value={form.nombre_completo}
-        onChange={handleChange}
-        placeholder="Nombre completo"
-        required
-        className="h-11 px-4 border border-slate-200 rounded-lg text-sm"
-      />
-
-      <input
-        name="email"
-        type="email"
-        value={form.email}
-        onChange={handleChange}
-        placeholder="correo@empresa.com"
-        required
-        className="h-11 px-4 border border-slate-200 rounded-lg text-sm"
-      />
-
-      <input
-        name="numero_colaborador"
-        value={form.numero_colaborador}
-        onChange={handleChange}
-        placeholder="EMP-0000"
-        pattern="EMP-[0-9]{4}"
-        title="Formato: EMP- seguido de 4 números (ej. EMP-8492)"
-        required
-        className="h-11 px-4 border border-slate-200 rounded-lg text-sm uppercase"
-      />
-
-       {/* 4. SUCURSAL (lista) */}
-      <select
-        name="id_sucursal"
-        value={form.id_sucursal}
-        onChange={handleChange}
-        className={inputClass}
-      >
-        <option value="SUC-CDMX">Matriz CDMX</option>
-        <option value="SUC-TOL">Planta Toluca</option>
-        <option value="SUC-MTY">Sucursal MTY</option>
-      </select>
-
-      {/* 5. DEPARTAMENTO */}
-      <input
-        name="departamento"
-        value={form.departamento}
-        onChange={handleChange}
-        placeholder="Departamento (ej. Almacén)"
-        required
-        className={inputClass}
-      />
-
-      {/* 6. PUESTO */}
-      <input
-        name="puesto"
-        value={form.puesto}
-        onChange={handleChange}
-        placeholder="Puesto (ej. Montacarguista)"
-        required
-        className={inputClass}
-      />
-
-      {/* 7. ROL (lista) */}
-      <select
-        name="rol"
-        value={form.rol}
-        onChange={handleChange}
-        className={inputClass}
-      >
-        <option value="COLABORADOR">Colaborador</option>
-        <option value="RH">Recursos Humanos</option>
-        <option value="ADMIN">Administrador</option>
-      </select>
-
-      {/* 8. SALARIO DIARIO */}
-      <input
-        name="salario_diario"
-        type="number"
-        min="1"
-        step="10.00"
-        value={form.salario_diario}
-        onChange={handleChange}
-        placeholder="Salario diario (MXN)"
-        required
-        className={inputClass}
-      />
-
-      {/* 9. CUENTA CLABE */}
-      <input
-        name="clabe"
-        inputMode="numeric"
-        maxLength={18}
-        pattern="[0-9]{18}"
-        title="La CLABE debe tener exactamente 18 dígitos"
-        value={form.clabe}
-        onChange={handleChange}
-        placeholder="Cuenta CLABE (18 dígitos)"
-        required
-        className={inputClass}
-      />
-       {/*  10. CONTRASEÑA INICIAL + botón Generar */}
-      <div className="flex gap-2">
-        <input
-          name="password"
-          type="text"
-          minLength={6}
-          value={form.password}
-          onChange={handleChange}
-          placeholder="Contraseña inicial (mín. 6)"
-          required
-          className={`${inputClass} flex-1`}
-        />
-        <button
-          type="button"
-          onClick={handleGenerarPassword}
-
-          className="px-4 h-11 bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold"
+      {mensaje && (
+        <div
+          className={`p-3 rounded-lg text-sm border ${
+            mensaje.tipo === 'exito'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
         >
-          Generar
-        </button>
-      </div>
+          {mensaje.texto}
+        </div>
+      )}
 
-      <button type="submit" className="h-11 bg-[#964900] text-white rounded-lg text-sm font-bold">
-        Dar de alta
-      </button>
-    </form>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+        <label className={labelClass}>
+          Nombre completo
+          <input
+            name="nombre_completo"
+            value={form.nombre_completo}
+            onChange={handleChange}
+            required
+            className={inputClass}
+          />
+        </label>
+
+        <label className={labelClass}>
+          Correo electrónico
+          <input
+            name="email"
+            type="email"
+            value={form.email}
+            onChange={handleChange}
+            required
+            className={inputClass}
+          />
+        </label>
+
+        <label className={labelClass}>
+          Número de colaborador
+          <input
+            name="numero_colaborador"
+            value={form.numero_colaborador}
+            onChange={handleChange}
+            required
+            pattern="EMP-[0-9]{4}"
+            title="Formato: EMP-0000"
+            placeholder="EMP-0000"
+            className={`${inputClass} uppercase`}
+          />
+        </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className={labelClass}>
+            Sucursal
+            <select name="id_sucursal" value={form.id_sucursal} onChange={handleChange} className={inputClass}>
+              <option value="SUC-CDMX">Matriz CDMX</option>
+              <option value="SUC-TOL">Planta Toluca</option>
+              <option value="SUC-MTY">Sucursal MTY</option>
+            </select>
+          </label>
+
+          <label className={labelClass}>
+            Rol
+            <select name="rol" value={form.rol} onChange={handleChange} className={inputClass}>
+              <option value="COLABORADOR">COLABORADOR</option>
+              <option value="RH">RH</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
+          </label>
+
+          <label className={labelClass}>
+            Departamento
+            <input name="departamento" value={form.departamento} onChange={handleChange} required className={inputClass} />
+          </label>
+
+          <label className={labelClass}>
+            Puesto
+            <input name="puesto" value={form.puesto} onChange={handleChange} required className={inputClass} />
+          </label>
+
+          <label className={labelClass}>
+            Salario diario
+            <input
+              name="salario_diario"
+              type="number"
+              min="1"
+              step="0.01"
+              value={form.salario_diario}
+              onChange={handleChange}
+              required
+              className={inputClass}
+            />
+          </label>
+
+          <label className={labelClass}>
+            CLABE
+            <input
+              name="clabe"
+              inputMode="numeric"
+              value={form.clabe}
+              onChange={handleChange}
+              required
+              pattern="[0-9]{18}"
+              title="La CLABE debe tener 18 dígitos"
+              className={inputClass}
+            />
+          </label>
+        </div>
+
+        <div className="flex gap-2 items-end">
+          <label className={`${labelClass} flex-1`}>
+            Contraseña inicial
+            <input name="password" value={form.password} readOnly required className={inputClass} />
+          </label>
+          <button
+            type="button"
+            onClick={() => setForm({ ...form, password: generarPassword() })}
+            className="h-10 px-4 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          >
+            Generar
+          </button>
+        </div>
+
+        <button
+          type="submit"
+          disabled={guardando}
+          className="h-11 rounded-lg bg-[#964900] text-white text-sm font-bold disabled:opacity-60"
+        >
+          {guardando ? 'Guardando...' : 'Dar de alta'}
+        </button>
+      </form>
+    </div>
   );
 }
