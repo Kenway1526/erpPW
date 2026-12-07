@@ -7,11 +7,12 @@ import {
   doc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
-  setDoc,
   where,
 } from 'firebase/firestore';
 import { db, secondaryAuth } from '@/lib/firebaseConfig';
+import { crearCarpetaEmpleadoDrive } from '@/lib/driveService';
 
 const inputClass = 'h-10 px-3 border border-slate-200 rounded-lg text-sm w-full';
 const labelClass = 'flex flex-col gap-1 text-xs font-semibold text-slate-600';
@@ -42,6 +43,8 @@ const traducirError = (codigo) => {
   switch (codigo) {
     case 'numero-duplicado':
       return 'Ese número de colaborador ya está registrado.';
+    case 'clabe-invalida':
+      return 'La CLABE debe contener exactamente 18 dígitos numéricos.';
     case 'auth/email-already-in-use':
       return 'Ese correo ya tiene una cuenta.';
     case 'auth/invalid-email':
@@ -63,7 +66,20 @@ export default function FormularioAlta() {
   const [mensaje, setMensaje] = useState(null);
 
   const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+
+    if (name === 'clabe') {
+      const soloDigitos = value.replace(/\D/g, '').slice(0, 18);
+      setForm({ ...form, clabe: soloDigitos });
+      return;
+    }
+
+    if (name === 'numero_colaborador') {
+      setForm({ ...form, numero_colaborador: value.toUpperCase() });
+      return;
+    }
+
+    setForm({ ...form, [name]: value });
   };
 
   const handleSubmit = async (e) => {
@@ -73,8 +89,16 @@ export default function FormularioAlta() {
 
     const numero = form.numero_colaborador.trim().toUpperCase();
     const email = form.email.trim().toLowerCase();
+    const clabeLimpia = form.clabe.replace(/\D/g, '');
+
+    let credencialCreada = null;
 
     try {
+      if (clabeLimpia.length !== 18) {
+        throw { code: 'clabe-invalida' };
+      }
+
+      // 1. Verificar que el número de colaborador no exista
       const existente = await getDocs(
         query(collection(db, 'usuarios'), where('numero_colaborador', '==', numero))
       );
@@ -82,21 +106,49 @@ export default function FormularioAlta() {
         throw { code: 'numero-duplicado' };
       }
 
-      const credencial = await createUserWithEmailAndPassword(secondaryAuth, email, form.password);
+      // 2. Crear carpeta personal del colaborador en Google Drive
+      const driveRes = await crearCarpetaEmpleadoDrive(numero, form.nombre_completo.trim());
+
+      // 3. Crear cuenta en Firebase Auth secundario
+      credencialCreada = await createUserWithEmailAndPassword(
+        secondaryAuth,
+        email,
+        form.password
+      );
       const { password, ...datos } = form;
 
-      await setDoc(doc(db, 'usuarios', credencial.user.uid), {
-        ...datos,
-        uid: credencial.user.uid,
-        email,
-        numero_colaborador: numero,
-        nombre_completo: form.nombre_completo.trim(),
-        departamento: form.departamento.trim(),
-        puesto: form.puesto.trim(),
-        clabe: form.clabe.trim(),
-        salario_diario: Number(form.salario_diario),
-        activo: true,
-        fecha_registro: serverTimestamp(),
+      // 4. Guardar en Firestore de forma atómica con el enlace de Drive
+      await runTransaction(db, async (transaction) => {
+        const indiceRef = doc(db, 'numeros_colaborador', numero);
+        const indiceSnap = await transaction.get(indiceRef);
+
+        if (indiceSnap.exists()) {
+          throw { code: 'numero-duplicado' };
+        }
+
+        const usuarioRef = doc(db, 'usuarios', credencialCreada.user.uid);
+
+        transaction.set(indiceRef, {
+          uid: credencialCreada.user.uid,
+          numero_colaborador: numero,
+          fecha_registro: serverTimestamp(),
+        });
+
+        transaction.set(usuarioRef, {
+          ...datos,
+          uid: credencialCreada.user.uid,
+          email,
+          numero_colaborador: numero,
+          nombre_completo: form.nombre_completo.trim(),
+          departamento: form.departamento.trim(),
+          puesto: form.puesto.trim(),
+          clabe: clabeLimpia,
+          salario_diario: Number(form.salario_diario),
+          drive_folder_id: driveRes?.folderId || '',
+          drive_folder_url: driveRes?.folderUrl || '',
+          activo: true,
+          fecha_registro: serverTimestamp(),
+        });
       });
 
       setMensaje({
@@ -105,7 +157,14 @@ export default function FormularioAlta() {
       });
       setForm(estadoInicial);
     } catch (error) {
-      console.warn('Error al dar de alta:', error.code);
+      if (credencialCreada?.user) {
+        try {
+          await credencialCreada.user.delete();
+        } catch {
+          // Ignorar si no se pudo revertir
+        }
+      }
+      console.warn('Error al dar de alta:', error.code || error);
       setMensaje({ tipo: 'error', texto: traducirError(error.code) });
     } finally {
       await signOut(secondaryAuth);
@@ -160,6 +219,7 @@ export default function FormularioAlta() {
             value={form.numero_colaborador}
             onChange={handleChange}
             required
+            maxLength={8}
             pattern="EMP-[0-9]{4}"
             title="Formato: EMP-0000"
             placeholder="EMP-0000"
@@ -211,15 +271,21 @@ export default function FormularioAlta() {
           </label>
 
           <label className={labelClass}>
-            CLABE
+            <span className="flex justify-between">
+              <span>CLABE</span>
+              <span className="font-normal text-slate-400">{form.clabe.length}/18</span>
+            </span>
             <input
               name="clabe"
+              type="text"
               inputMode="numeric"
               value={form.clabe}
+              maxLength={18}
               onChange={handleChange}
               required
               pattern="[0-9]{18}"
               title="La CLABE debe tener 18 dígitos"
+              placeholder="18 dígitos"
               className={inputClass}
             />
           </label>
