@@ -1,15 +1,59 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebaseConfig';
+import ConsolaIA from '@/components/ia/ConsolaIA';
+
 export default function ConsolaIAPage() {
-  return (
-    <div className="bg-white rounded-2xl p-8 border border-slate-200/80 shadow-2xs flex flex-col items-center justify-center text-center min-h-[320px] gap-3">
-      <div className="w-12 h-12 rounded-xl bg-[#0b1c30] text-[#ffdcc7] flex items-center justify-center">
-        <span className="material-symbols-outlined text-2xl">smart_toy</span>
+  const router = useRouter();
+  const [autorizado, setAutorizado] = useState<boolean>(false);
+  const [cargando, setCargando] = useState<boolean>(true);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        router.replace('/login');
+        return;
+      }
+
+      const snap = await getDoc(doc(db, 'usuarios', user.uid));
+      const rol = snap.exists() ? snap.data().rol : 'COLABORADOR';
+
+      if (rol !== 'ADMIN' && rol !== 'RH') {
+        router.replace('/dashboard/expediente');
+        return;
+      }
+
+      setAutorizado(true);
+      setCargando(false);
+    });
+
+    return () => unsub();
+  }, [router]);
+
+  if (cargando || !autorizado) {
+    return (
+      <div className="p-8 text-center text-xs font-bold text-slate-500">
+        Verificando permisos de Consola Analítica IA...
       </div>
-      <h1 className="text-xl font-extrabold text-[#0b1c30]">
-        Este es el módulo de Consola IA Reportes
-      </h1>
-      <p className="text-xs text-slate-500">
-        Ruta operativa: /dashboard/ia
-      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <h1 className="text-2xl font-extrabold text-[#0b1c30]">
+          Consola IA de Reportes Ejecutivos
+        </h1>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Consultas en lenguaje natural sobre plantilla, cumplimiento NOM-151, incidencias y nómina.
+        </p>
+      </div>
+
+      <ConsolaIA />
     </div>
   );
 }
