@@ -93,7 +93,7 @@ export default function Navbar() {
             <img
               alt="Kore HR Logo"
               className="h-9 w-9 object-contain rounded border border-slate-200/60 shadow-2xs"
-              src="https://lh3.googleusercontent.com/aida/AEtjO1V-yB5nRnhbMHu4KeYbCRL_cioco1StOBj8VD8da-JYJBjWn2gY6oB4thzlUSLdjAlGWLREe15FF8F6u-f7cVRtQ-ebREQ5w9tQ9mPjDPq96QtqSqavWS_pHYyrBoIQYm14IYF4gUGziAweUFXbNPjlYDTV-eis-CMH0E3-PYvtCBY0toyTgX3wpzTj_x5aksOD1Q-QsR42N2jRCXlVLd9-qOcDJ1FIdZuoYueTLeFv0Iml1TJ_nXWDOq8"
+              src="/logo.jpeg"
             />
             <div className="leading-tight">
               <span className="text-lg font-extrabold tracking-tight text-[#0b1c30] flex items-center">

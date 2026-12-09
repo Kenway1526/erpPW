@@ -98,9 +98,6 @@ export default function DashboardHomePage() {
               <div className="w-11 h-11 rounded-xl bg-[#ffdcc7]/50 text-[#964900] flex items-center justify-center group-hover:bg-[#964900] group-hover:text-white transition-colors">
                 <span className="material-symbols-outlined text-2xl">{card.icon}</span>
               </div>
-              <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 text-[11px] font-bold rounded-md">
-                {card.badge}
-              </span>
             </div>
             <div>
               <h2 className="text-base font-bold text-[#0b1c30] group-hover:text-[#964900] transition-colors">
